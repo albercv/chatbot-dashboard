@@ -175,7 +175,10 @@ class MessageManager {
       
       console.log(`📨 Mensaje #${this.messageCount} de ${message.from}: ${message.body}`);
       
-      // Verificar horarios comerciales primero
+      // Trackear conversación activa SIEMPRE (también fuera de horario)
+      this.trackActiveConversation(message);
+      
+      // Verificar horarios comerciales después de trackear
       if (!BusinessHoursChecker.isWithinBusinessHours()) {
         console.log('🕐 Mensaje recibido fuera del horario comercial');
         return BusinessHoursChecker.getOutOfHoursMessage();
@@ -186,9 +189,6 @@ class MessageManager {
         await this.showTypingIndicator(message.from);
       }
 
-      // Trackear conversación activa
-      this.trackActiveConversation(message);
-      
       // Buscar estrategia apropiada
       const strategy = this.strategies.find(s => s.canHandle(message));
       

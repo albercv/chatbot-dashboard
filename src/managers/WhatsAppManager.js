@@ -160,6 +160,9 @@ class WhatsAppManager extends EventEmitter {
         await message.reply(response);
       }
       
+      // Notificar al dashboard que hay actualización de estado/conversaciones
+      this.emit('status_update');
+      
     } catch (error) {
       console.error('❌ Error manejando mensaje:', error.message);
       

@@ -38,6 +38,7 @@ class WhatsAppDashboard {
         this.businessHoursToggle = document.getElementById('businessHoursToggle');
         this.businessHoursForm = document.getElementById('businessHoursForm');
         this.conversationsContainer = document.getElementById('conversationsContainer');
+        this.noConversationsElement = document.getElementById('noConversations');
         
         // QR elements
         this.qrSection = document.getElementById('qrSection');
@@ -203,6 +204,17 @@ class WhatsAppDashboard {
                         }
                     }
                 }
+
+                // Polling de conversaciones activas
+                try {
+                    const resConv = await fetch('/api/conversations');
+                    if (resConv.ok) {
+                        const convData = await resConv.json();
+                        this.updateConversations(convData.conversations || []);
+                    }
+                } catch (err) {
+                    // Silenciar errores de polling de conversaciones
+                }
             } catch (err) {
                 // Si falla la comprobación, no sobrescribir estado conectado
                 this.addLog('warning', 'Error comprobando conexión');
@@ -231,6 +243,17 @@ class WhatsAppDashboard {
                 this.handleStatusUpdate(data);
             } else {
                 this.addLog('warning', 'No se pudo cargar el estado inicial');
+            }
+
+            // Cargar conversaciones iniciales
+            try {
+                const resConv = await fetch('/api/conversations');
+                if (resConv.ok) {
+                    const convData = await resConv.json();
+                    this.updateConversations(convData.conversations || []);
+                }
+            } catch (e) {
+                // Ignorar errores de carga inicial de conversaciones
             }
         } catch (error) {
             this.addLog('error', 'Error cargando datos iniciales: ' + error.message);
@@ -270,6 +293,11 @@ class WhatsAppDashboard {
         // Actualizar estadísticas si están disponibles
         if (stats) {
             this.updateStats(stats);
+        }
+
+        // Actualizar conversaciones si están disponibles en el payload
+        if (Array.isArray(data.activeConversations)) {
+            this.updateConversations(data.activeConversations);
         }
 
         // Actualizar última actualización
@@ -433,10 +461,32 @@ class WhatsAppDashboard {
     }
 
     updateConversations(conversations) {
-        if (!conversations || !this.conversationsContainer) return;
-        this.conversationsContainer.innerHTML = '';
+        if (!Array.isArray(conversations) || !this.conversationsContainer) return;
 
-        conversations.forEach(conv => {
+        // Eliminar tarjetas existentes sin borrar el placeholder
+        this.conversationsContainer.querySelectorAll('.conversation-card').forEach(el => el.remove());
+
+        if (conversations.length === 0) {
+            if (this.noConversationsElement) {
+                this.noConversationsElement.style.display = '';
+            }
+            return;
+        }
+
+        // Ocultar placeholder si hay conversaciones
+        if (this.noConversationsElement) {
+            this.noConversationsElement.style.display = 'none';
+        }
+
+        // Ordenar por timestamp (más recientes primero)
+        const sorted = conversations.slice().sort((a, b) => {
+            const ta = new Date(a.timestamp).getTime();
+            const tb = new Date(b.timestamp).getTime();
+            return tb - ta;
+        });
+
+        // Renderizar tarjetas
+        sorted.forEach(conv => {
             const card = this.createConversationCard(conv);
             this.conversationsContainer.appendChild(card);
         });
@@ -445,17 +495,27 @@ class WhatsAppDashboard {
     createConversationCard(conversation) {
         const card = document.createElement('div');
         card.className = 'conversation-card';
+        const name = conversation.name || conversation.contact || 'Contacto';
+        const phone = conversation.contact || '';
+        const lastMsg = conversation.lastMessage || '';
+        const timeAgo = this.getTimeAgo(conversation.timestamp);
+
         card.innerHTML = `
-            <div class="conv-header">
-                <div class="avatar">${this.getInitials(conversation.name)}</div>
-                <div class="conv-info">
-                    <h3>${conversation.name}</h3>
-                    <p>${conversation.lastMessage || ''}</p>
+            <div class="conversation-header">
+                <div class="conversation-avatar">${this.getInitials(name)}</div>
+                <div class="conversation-info">
+                    <h4>${name}</h4>
+                    ${phone ? `<div class="phone">${phone}</div>` : ''}
                 </div>
-                <div class="conv-time">${this.getTimeAgo(conversation.timestamp)}</div>
             </div>
-            <div class="conv-body">
-                ${conversation.messages ? conversation.messages.map(m => `<div class="message ${m.type}">${m.text}</div>`).join('') : ''}
+            <div class="conversation-meta">
+                <div class="conversation-time">${timeAgo}</div>
+                <div class="conversation-status">
+                    <span class="messages-count">${conversation.messageCount || 1} mensaje(s)</span>
+                </div>
+            </div>
+            <div class="conversation-body">
+                <p class="last-message">${lastMsg}</p>
             </div>
         `;
         return card;
@@ -610,29 +670,58 @@ class WhatsAppDashboard {
         if (toggle) {
             toggle.checked = enabled;
         }
+        // Activar/desactivar interactividad del formulario
+        if (this.businessHoursForm) {
+            this.businessHoursForm.classList.toggle('enabled', !!enabled);
+        }
     }
 
     toggleDay(toggle) {
-        const row = toggle.closest('.day-row');
+        // Usar el contenedor correcto de cada día
+        const row = toggle.closest('.schedule-day');
         if (row) {
-            row.classList.toggle('disabled', !toggle.checked);
+            const isEnabled = !!toggle.checked;
+            row.classList.toggle('enabled', isEnabled);
+            const timeInputs = row.querySelector('.time-inputs');
+            if (timeInputs) {
+                timeInputs.classList.toggle('enabled', isEnabled);
+            }
+            // Habilitar/deshabilitar inputs de hora funcionalmente
+            const inputs = row.querySelectorAll('input[type="time"]');
+            inputs.forEach(input => {
+                input.disabled = !isEnabled;
+            });
         }
     }
 
     async saveBusinessHours() {
         try {
-            const formData = new FormData(this.businessHoursForm);
-            const data = Object.fromEntries(formData.entries());
-            // Normalizar tipos esperados por el backend
-            if (typeof data.enabled !== 'undefined') {
-                data.enabled = (data.enabled === 'true' || data.enabled === 'on' || data.enabled === '1' || data.enabled === true);
-            } else if (this.businessHoursToggle) {
-                data.enabled = !!this.businessHoursToggle.checked;
-            }
+            // Construir datos explícitamente (el contenedor es un div, no un <form>)
+            const enabled = !!(this.businessHoursToggle && this.businessHoursToggle.checked);
+            const timezoneEl = document.getElementById('timezone');
+            const outMsgEl = document.getElementById('outOfHoursMessage');
+            const timezone = timezoneEl ? timezoneEl.value : undefined;
+            const outOfHoursMessage = outMsgEl ? outMsgEl.value : '';
+
+            const days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+            const schedule = {};
+            days.forEach(day => {
+                const enabledEl = document.getElementById(`${day}-enabled`);
+                const startEl = document.getElementById(`${day}-start`);
+                const endEl = document.getElementById(`${day}-end`);
+                schedule[day] = {
+                    enabled: enabledEl ? !!enabledEl.checked : false,
+                    start: startEl ? startEl.value : '09:00',
+                    end: endEl ? endEl.value : '18:00'
+                };
+            });
+
+            const payload = { enabled, timezone, outOfHoursMessage, schedule };
+
             const res = await fetch('/api/business-hours', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(data)
+                body: JSON.stringify(payload)
             });
             if (res.ok) {
                 const json = await res.json();
@@ -656,8 +745,47 @@ class WhatsAppDashboard {
         }
     }
 
+    setBusinessHoursConfig(config) {
+        this.businessHoursConfig = config;
+        // Sincronizar UI con la configuración
+        try {
+            this.toggleBusinessHours(!!config.enabled);
+            const timezoneEl = document.getElementById('timezone');
+            if (timezoneEl && config.timezone) {
+                timezoneEl.value = config.timezone;
+            }
+            const outMsgEl = document.getElementById('outOfHoursMessage');
+            if (outMsgEl && typeof config.outOfHoursMessage === 'string') {
+                outMsgEl.value = config.outOfHoursMessage;
+            }
+            const schedule = (config && config.schedule) || {};
+            const days = ['monday','tuesday','wednesday','thursday','friday','saturday','sunday'];
+            days.forEach(day => {
+                const dayCfg = schedule[day] || {};
+                const enabledEl = document.getElementById(`${day}-enabled`);
+                const startEl = document.getElementById(`${day}-start`);
+                const endEl = document.getElementById(`${day}-end`);
+                if (enabledEl) {
+                    enabledEl.checked = !!dayCfg.enabled;
+                    // Aplicar estilos y estado de inputs
+                    this.toggleDay(enabledEl);
+                }
+                if (startEl && typeof dayCfg.start === 'string') {
+                    startEl.value = dayCfg.start;
+                }
+                if (endEl && typeof dayCfg.end === 'string') {
+                    endEl.value = dayCfg.end;
+                }
+            });
+        } catch (e) {
+            this.addLog('warning', 'No se pudo sincronizar la UI del horario: ' + e.message);
+        }
+        // Mantener comportamiento previo
+        this.updateBusinessHours(config);
+    }
+
     getBusinessHoursConfig() {
-        return this.businessHoursConfig || { enabled: false, days: [] };
+        return this.businessHoursConfig || { enabled: false, timezone: 'America/Mexico_City', schedule: {}, outOfHoursMessage: '' };
     }
 
     async loadBusinessHoursConfig() {
@@ -671,12 +799,6 @@ class WhatsAppDashboard {
             this.addLog('error', 'Error cargando horario: ' + err.message);
         }
     }
-
-    setBusinessHoursConfig(config) {
-        this.businessHoursConfig = config;
-        this.updateBusinessHours(config);
-    }
-
     resetBusinessHours() {
         this.businessHoursForm.reset();
         this.addLog('info', 'Horario restablecido');

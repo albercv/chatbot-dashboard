@@ -246,7 +246,8 @@ class WebDashboard {
         statusMessage: currentStatus.message,
         qr: this.currentQR,
         timestamp: new Date().toISOString(),
-        stats: this.whatsappManager?.messageManager?.getStats() || {}
+        stats: this.whatsappManager?.messageManager?.getStats() || {},
+        activeConversations: this.whatsappManager?.messageManager?.getActiveConversations() || []
       });
 
       socket.on('disconnect', () => {
@@ -314,6 +315,11 @@ class WebDashboard {
       this.connectionStatus = 'error';
       this._broadcastStatus();
     });
+
+    // Escuchar actualizaciones de estado tras mensajes recibidos
+    this.whatsappManager.on('status_update', () => {
+      this._broadcastStatus();
+    });
   }
 
   
@@ -361,7 +367,8 @@ class WebDashboard {
       statusMessage: currentStatus.message,
       qr: this.currentQR,
       timestamp: new Date().toISOString(),
-      stats: this.whatsappManager?.messageManager?.getStats() || {}
+      stats: this.whatsappManager?.messageManager?.getStats() || {},
+      activeConversations: this.whatsappManager?.messageManager?.getActiveConversations() || []
     };
 
     this.io.emit('status', statusData);

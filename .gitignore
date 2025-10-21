@@ -1,0 +1,71 @@
+# Node.js dependencies
+node_modules/
+
+# Logs
+logs/
+*.log
+*.log.*
+lerna-debug.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+nohup.out
+
+# Runtime data / temp
+pids/
+*.pid
+*.pid.lock
+*.seed
+.tmp/
+tmp/
+.temp/
+*.tmp
+
+# Build outputs / caches
+dist/
+build/
+out/
+lib/
+.cache/
+
+# Test coverage / reports
+coverage/
+.nyc_output/
+reports/
+test-results/
+junit.xml
+
+# TypeScript
+*.tsbuildinfo
+
+# Env files
+.env
+.env.*
+.env.local
+.env.*.local
+
+# IDE / editor
+.vscode/
+.idea/
+*.iml
+
+# OS-specific
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Puppeteer / whatsapp-web.js session & cache
+.wwebjs_auth/
+.wwebjs_cache/
+DevToolsActivePort
+*.crash
+
+# Archives
+*.tgz
