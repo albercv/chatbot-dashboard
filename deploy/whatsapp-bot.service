@@ -1,0 +1,36 @@
+[Unit]
+Description=WhatsApp Bot para Raspberry Pi
+Documentation=https://github.com/usuario/whatsapp-bot-rpi
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=pi
+Group=pi
+WorkingDirectory=/home/pi/whatsapp-bot
+ExecStart=/usr/bin/node index.js
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=whatsapp-bot
+
+# Variables de entorno
+Environment=NODE_ENV=production
+Environment=LOG_LEVEL=info
+
+# Límites de recursos para Raspberry Pi
+LimitNOFILE=65536
+MemoryMax=512M
+CPUQuota=80%
+
+# Configuración de seguridad
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/home/pi/whatsapp-bot/.wwebjs_auth
+
+[Install]
+WantedBy=multi-user.target

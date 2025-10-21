@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WhatsApp Bot Dashboard</title>
+    <link rel="stylesheet" href="styles.css">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+</head>
+<body>
+    <div class="container">
+
+
+        <!-- Header -->
+        <header class="header">
+            <div class="header-content">
+                <div class="logo">
+                    <i class="fab fa-whatsapp"></i>
+                    <h1>WhatsApp Bot Dashboard</h1>
+                </div>
+                <div class="status-indicator" id="connectionStatus">
+                    <span class="status-dot disconnected"></span>
+                    <span class="status-text">Desconectado</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Connection Section -->
+            <section class="card connection-card">
+                <div class="card-header">
+                    <h2><i class="fas fa-link"></i> Estado de Conexión</h2>
+                    <button class="btn btn-secondary" id="restartBtn">
+                        <i class="fas fa-redo"></i> Reiniciar
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="connection-info">
+                        <div class="info-item">
+                            <label>Estado:</label>
+                            <span id="statusText" class="status-badge disconnected">Desconectado</span>
+                        </div>
+                        <div class="info-item">
+                            <label>Última actualización:</label>
+                            <span id="lastUpdate">--</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- QR Code Section -->
+            <section class="card qr-card" id="qrSection">
+                <div class="card-header">
+                    <h2><i class="fas fa-qrcode"></i> Código QR</h2>
+                    <button class="btn btn-primary" id="reconnectButton">
+                        <i class="fas fa-sync-alt"></i> Intentar Reconectar
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="qr-container" id="qrContainer">
+                        <div class="qr-placeholder">
+                            <i class="fas fa-qrcode"></i>
+                            <p>Esperando código QR...</p>
+                        </div>
+                    </div>
+                    <div class="qr-instructions">
+                        <h3>Instrucciones:</h3>
+                        <ol>
+                            <li>Abre WhatsApp en tu teléfono</li>
+                            <li>Ve a Configuración > Dispositivos vinculados</li>
+                            <li>Toca "Vincular un dispositivo"</li>
+                            <li>Escanea este código QR</li>
+                        </ol>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Statistics Section -->
+            <section class="card stats-card">
+                <div class="card-header">
+                    <h2><i class="fas fa-chart-bar"></i> Estadísticas</h2>
+                </div>
+                <div class="card-body">
+                    <div class="stats-grid">
+                        <div class="stat-item">
+                            <div class="stat-icon">
+                                <i class="fas fa-envelope"></i>
+                            </div>
+                            <div class="stat-content">
+                                <div class="stat-value" id="totalMessages">0</div>
+                                <div class="stat-label">Mensajes Totales</div>
+                            </div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-icon">
+                                <i class="fas fa-paper-plane"></i>
+                            </div>
+                            <div class="stat-content">
+                                <div class="stat-value" id="sentMessages">0</div>
+                                <div class="stat-label">Mensajes Enviados</div>
+                            </div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-icon">
+                                <i class="fas fa-inbox"></i>
+                            </div>
+                            <div class="stat-content">
+                                <div class="stat-value" id="receivedMessages">0</div>
+                                <div class="stat-label">Mensajes Recibidos</div>
+                            </div>
+                        </div>
+                        <div class="stat-item">
+                            <div class="stat-icon">
+                                <i class="fas fa-clock"></i>
+                            </div>
+                            <div class="stat-content">
+                                <div class="stat-value" id="uptime">0h 0m</div>
+                                <div class="stat-label">Tiempo Activo</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Conversations Section -->
+            <section class="card conversations-card">
+                <div class="card-header">
+                    <h2><i class="fas fa-comments"></i> Conversaciones Activas</h2>
+                    <div class="business-hours-indicator" id="businessHoursIndicator">
+                        <span class="hours-dot"></span>
+                        <span class="hours-text">Horario Comercial</span>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="conversations-container" id="conversationsContainer">
+                        <div class="no-conversations" id="noConversations">
+                            <i class="fas fa-comment-slash"></i>
+                            <p>No hay conversaciones activas</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Business Hours Configuration Section -->
+            <section class="card business-hours-config-card">
+                <div class="card-header">
+                    <h2><i class="fas fa-clock"></i> Configuración de Horarios Comerciales</h2>
+                    <div class="toggle-switch">
+                        <input type="checkbox" id="businessHoursToggle" class="toggle-input">
+                        <label for="businessHoursToggle" class="toggle-label">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <div class="business-hours-form" id="businessHoursForm">
+                        <div class="form-group">
+                            <label for="timezone">Zona Horaria:</label>
+                            <select id="timezone" class="form-control">
+                                <option value="Europe/Madrid">Madrid (GMT+1)</option>
+                                <option value="America/New_York">Nueva York (GMT-5)</option>
+                                <option value="America/Los_Angeles">Los Ángeles (GMT-8)</option>
+                                <option value="America/Mexico_City">Ciudad de México (GMT-6)</option>
+                                <option value="America/Argentina/Buenos_Aires">Buenos Aires (GMT-3)</option>
+                            </select>
+                        </div>
+                        
+                        <div class="schedule-grid">
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Lunes</label>
+                                    <input type="checkbox" id="monday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="monday-start" value="09:00">
+                                    <span>-</span>
+                                    <input type="time" id="monday-end" value="18:00">
+                                </div>
+                            </div>
+                            
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Martes</label>
+                                    <input type="checkbox" id="tuesday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="tuesday-start" value="09:00">
+                                    <span>-</span>
+                                    <input type="time" id="tuesday-end" value="18:00">
+                                </div>
+                            </div>
+                            
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Miércoles</label>
+                                    <input type="checkbox" id="wednesday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="wednesday-start" value="09:00">
+                                    <span>-</span>
+                                    <input type="time" id="wednesday-end" value="18:00">
+                                </div>
+                            </div>
+                            
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Jueves</label>
+                                    <input type="checkbox" id="thursday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="thursday-start" value="09:00">
+                                    <span>-</span>
+                                    <input type="time" id="thursday-end" value="18:00">
+                                </div>
+                            </div>
+                            
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Viernes</label>
+                                    <input type="checkbox" id="friday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="friday-start" value="09:00">
+                                    <span>-</span>
+                                    <input type="time" id="friday-end" value="18:00">
+                                </div>
+                            </div>
+                            
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Sábado</label>
+                                    <input type="checkbox" id="saturday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="saturday-start" value="10:00">
+                                    <span>-</span>
+                                    <input type="time" id="saturday-end" value="14:00">
+                                </div>
+                            </div>
+                            
+                            <div class="schedule-day">
+                                <div class="day-header">
+                                    <label>Domingo</label>
+                                    <input type="checkbox" id="sunday-enabled" class="day-toggle">
+                                </div>
+                                <div class="time-inputs">
+                                    <input type="time" id="sunday-start" value="10:00">
+                                    <span>-</span>
+                                    <input type="time" id="sunday-end" value="14:00">
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="form-group">
+                            <label for="outOfHoursMessage">Mensaje fuera de horario:</label>
+                            <textarea id="outOfHoursMessage" class="form-control" rows="3" placeholder="Mensaje que se enviará fuera del horario comercial..."></textarea>
+                        </div>
+                        
+                        <div class="form-actions">
+                            <button type="button" id="saveBusinessHours" class="btn btn-primary">
+                                <i class="fas fa-save"></i> Guardar Configuración
+                            </button>
+                            <button type="button" id="resetBusinessHours" class="btn btn-secondary">
+                                <i class="fas fa-undo"></i> Restablecer
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Logs Section -->
+            <section class="card logs-card">
+                <div class="card-header">
+                    <h2><i class="fas fa-terminal"></i> Registro de Actividad</h2>
+                    <button class="btn btn-secondary" id="clearLogsBtn">
+                        <i class="fas fa-trash"></i> Limpiar
+                    </button>
+                </div>
+                <div class="card-body">
+                    <div class="logs-container" id="logsContainer">
+                        <div class="log-entry info">
+                            <span class="log-time">[--:--:--]</span>
+                            <span class="log-message">Dashboard iniciado</span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Loading Overlay -->
+    <div class="loading-overlay" id="loadingOverlay">
+        <div class="loading-spinner">
+            <i class="fas fa-spinner fa-spin"></i>
+            <p>Procesando...</p>
+        </div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="/socket.io/socket.io.js"></script>
+    <script src="dashboard.js"></script>
+</body>
+</html>

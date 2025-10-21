@@ -1,0 +1,347 @@
+/**
+ * WhatsAppManager - Gestor de la conexión y eventos de WhatsApp Web
+ * Implementa patrón Observer y manejo robusto de errores
+ */
+
+const { Client, LocalAuth } = require('whatsapp-web.js');
+const qrcode = require('qrcode-terminal');
+const { execSync } = require('child_process');
+const { EventEmitter } = require('events');
+const config = require('../config/config');
+const MessageManager = require('./MessageManager');
+
+class WhatsAppManager extends EventEmitter {
+  constructor() {
+    super();
+    this.client = null;
+    this.messageManager = null; // Se inicializará después de crear el cliente
+    this.isReady = false;
+    this.reconnectAttempts = 0;
+    this.maxReconnectAttempts = config.whatsapp.maxRetries;
+    // Estado de inicialización para evitar condiciones de carrera
+    this.isInitializing = false;
+    this.initializationPromise = null;
+  }
+
+  /**
+   * Inicializa el cliente de WhatsApp
+   * @returns {Promise<void>}
+   */
+  async initialize() {
+    if (this.isInitializing) {
+      console.log('⏳ Inicialización ya en curso, ignorando solicitud de initialize.');
+      return this.initializationPromise;
+    }
+    this.isInitializing = true;
+    this.initializationPromise = (async () => {
+      try {
+        console.log('🚀 Inicializando WhatsApp Bot...');
+        const chromiumPath = this._findChromium();
+        if (!chromiumPath) {
+          throw new Error('No se encontró Chromium. Instálalo con: sudo apt install chromium');
+        }
+        this.client = new Client({
+          authStrategy: new LocalAuth({ 
+            clientId: config.whatsapp.clientId,
+            dataPath: config.whatsapp.authPath
+          }),
+          puppeteer: {
+            executablePath: chromiumPath,
+            ...config.puppeteer
+          }
+        });
+        // Inicializar MessageManager con referencia al cliente
+        this.messageManager = new MessageManager(this.client);
+        this._setupEventHandlers();
+        await this.client.initialize();
+      } catch (error) {
+        console.error('❌ Error inicializando WhatsApp Manager:', error.message);
+        throw error;
+      } finally {
+        this.isInitializing = false;
+      }
+    })();
+    return this.initializationPromise;
+  }
+
+  /**
+   * Configura los manejadores de eventos del cliente
+   * @private
+   */
+  _setupEventHandlers() {
+    // Evento QR Code
+    this.client.on('qr', (qr) => {
+      console.log('📲 Escanea este QR con WhatsApp (Dispositivos vinculados):');
+      qrcode.generate(qr, { small: true });
+      console.log('⏳ Esperando escaneo del código QR...');
+      
+      // Emitir evento para el dashboard
+      this.emit('qr', qr);
+    });
+
+    // Cliente listo
+    this.client.on('ready', () => {
+      this.isReady = true;
+      this.reconnectAttempts = 0;
+      console.log('✅ Cliente WhatsApp listo y conectado.');
+      console.log(`📱 Conectado como: ${this.client.info?.wid?.user || 'Usuario'}`);
+      this._logSystemInfo();
+      
+      // Emitir evento para el dashboard
+      this.emit('ready', {
+        user: this.client.info?.wid?.user || 'Usuario',
+        timestamp: new Date().toISOString()
+      });
+    });
+
+    // Evento de autenticación
+    this.client.on('authenticated', () => {
+      console.log('🔐 Autenticado en WhatsApp.');
+      // Emitir evento para el dashboard
+      this.emit('authenticated');
+    });
+
+    // Mensajes entrantes
+    this.client.on('message', async (message) => {
+      await this._handleIncomingMessage(message);
+    });
+
+    // Errores de autenticación
+    this.client.on('auth_failure', (message) => {
+      console.error('❌ Falla de autenticación:', message);
+      this.isReady = false;
+      
+      // Emitir evento para el dashboard
+      this.emit('auth_failure', message);
+    });
+
+    // Desconexión
+    this.client.on('disconnected', (reason) => {
+      console.warn('⚠️ Cliente desconectado:', reason);
+      this.isReady = false;
+      this._handleDisconnection(reason);
+      
+      // Emitir evento para el dashboard
+      this.emit('disconnected', reason);
+    });
+
+    // Cambio de estado
+    this.client.on('change_state', (state) => {
+      console.log(`🔄 Cambio de estado: ${state}`);
+      
+      // Emitir evento para el dashboard
+      this.emit('change_state', state);
+    });
+
+    // Errores generales
+    this.client.on('error', (error) => {
+      console.error('❌ Error del cliente:', error.message);
+      
+      // Emitir evento para el dashboard
+      this.emit('error', error.message);
+    });
+  }
+
+  /**
+   * Maneja mensajes entrantes
+   * @param {Object} message - Mensaje de WhatsApp
+   * @private
+   */
+  async _handleIncomingMessage(message) {
+    try {
+      // Ignorar mensajes propios y de grupos (opcional)
+      if (message.fromMe) return;
+      
+      // Procesar mensaje a través del MessageManager
+      const response = await this.messageManager.processMessage(message);
+      
+      // Enviar respuesta
+      if (response) {
+        await message.reply(response);
+      }
+      
+    } catch (error) {
+      console.error('❌ Error manejando mensaje:', error.message);
+      
+      try {
+        await message.reply(config.responses.error);
+      } catch (replyError) {
+        console.error('❌ Error enviando respuesta de error:', replyError.message);
+      }
+    }
+  }
+
+  /**
+   * Maneja desconexiones y reconexión automática
+   * @param {string} reason - Razón de la desconexión
+   * @private
+   */
+  async _handleDisconnection(reason) {
+    if (this.reconnectAttempts < this.maxReconnectAttempts) {
+      this.reconnectAttempts++;
+      const delay = Math.min(1000 * Math.pow(2, this.reconnectAttempts), 30000);
+      
+      console.log(`🔄 Reintentando conexión (${this.reconnectAttempts}/${this.maxReconnectAttempts}) en ${delay/1000}s...`);
+      
+      setTimeout(async () => {
+        try {
+          await this.initialize();
+        } catch (error) {
+          console.error('❌ Error en reconexión:', error.message);
+        }
+      }, delay);
+    } else {
+      console.error('❌ Máximo número de reintentos alcanzado. Reinicio manual requerido.');
+      // No cerrar el proceso: notificar al dashboard y mantener estado desconectado
+      this.emit('disconnected', reason || 'max_retries_exceeded');
+      this.isReady = false;
+    }
+  }
+
+  /**
+   * Busca la ruta de Chromium en el sistema
+   * @returns {string|null} Ruta de Chromium o null si no se encuentra
+   * @private
+   */
+  _findChromium() {
+    const candidates = [
+      // macOS Chrome paths
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      // Linux Chromium paths
+      'chromium',
+      'chromium-browser',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+      '/snap/bin/chromium',
+      // Windows paths (if needed)
+      'chrome',
+      'google-chrome'
+    ];
+
+    for (const candidate of candidates) {
+      try {
+        // For absolute paths, check if file exists
+        if (candidate.startsWith('/')) {
+          const fs = require('fs');
+          if (fs.existsSync(candidate)) {
+            console.log(`🌐 Navegador encontrado en: ${candidate}`);
+            return candidate;
+          }
+        } else {
+          // For commands, use which
+          const path = execSync(`which ${candidate}`, { 
+            stdio: ['ignore', 'pipe', 'ignore'] 
+          }).toString().trim();
+          
+          if (path) {
+            console.log(`🌐 Navegador encontrado en: ${path}`);
+            return path;
+          }
+        }
+      } catch (error) {
+        // Continuar con el siguiente candidato
+      }
+    }
+
+    return null;
+  }
+
+  /**
+   * Registra información del sistema
+   * @private
+   */
+  _logSystemInfo() {
+    const stats = this.messageManager.getStats();
+    console.log('📊 Sistema iniciado:');
+    console.log(`   💾 Memoria: ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)}MB`);
+    console.log(`   🏗️ Node.js: ${process.version}`);
+    console.log(`   📱 WhatsApp Web.js: ${require('whatsapp-web.js/package.json').version}`);
+  }
+
+  /**
+   * Envía un mensaje a un número específico
+   * @param {string} number - Número de teléfono (formato internacional)
+   * @param {string} message - Mensaje a enviar
+   * @returns {Promise<boolean>} True si se envió correctamente
+   */
+  async sendMessage(number, message) {
+    try {
+      if (!this.isReady) {
+        throw new Error('Cliente no está listo');
+      }
+
+      const chatId = number.includes('@') ? number : `${number}@c.us`;
+      await this.client.sendMessage(chatId, message);
+      
+      console.log(`📤 Mensaje enviado a ${number}: ${message.substring(0, 50)}...`);
+      return true;
+      
+    } catch (error) {
+      console.error('❌ Error enviando mensaje:', error.message);
+      return false;
+    }
+  }
+
+  /**
+   * Obtiene el estado del cliente
+   * @returns {Object} Estado actual del cliente
+   */
+  getStatus() {
+    const status = {
+      isReady: this.isReady,
+      reconnectAttempts: this.reconnectAttempts,
+      messageStats: this.messageManager?.getStats() || {},
+      clientInfo: this.client?.info || null
+    };
+
+    // Agregar conversaciones activas si MessageManager está disponible
+    if (this.messageManager) {
+      status.activeConversations = this.messageManager.getActiveConversations();
+    }
+
+    return status;
+  }
+
+  /**
+   * Cierra la conexión del cliente
+   * @returns {Promise<void>}
+   */
+  async shutdown() {
+    try {
+      console.log('🔄 Cerrando conexión WhatsApp...');
+      if (this.isInitializing) {
+        console.warn('⏳ No se puede cerrar mientras se está inicializando. Intente nuevamente en unos segundos.');
+        return;
+      }
+      if (this.client) {
+        await this.client.destroy();
+      }
+      this.isReady = false;
+      console.log('✅ Conexión cerrada correctamente');
+    } catch (error) {
+      console.error('❌ Error cerrando conexión:', error.message);
+    }
+  }
+
+  async forceShutdown() {
+    try {
+      console.log('🔄 Forzando cierre de conexión WhatsApp...');
+      if (this.client) {
+        try {
+          await this.client.destroy();
+        } catch (error) {
+          console.warn('⚠️ Error destruyendo cliente durante cierre forzado:', error.message);
+        }
+      }
+      this.isReady = false;
+      this.isInitializing = false;
+      this.initializationPromise = null;
+      console.log('✅ Conexión cerrada (forzada)');
+    } catch (error) {
+      console.error('❌ Error en cierre forzado:', error.message);
+    }
+  }
+}
+
+module.exports = WhatsAppManager;
