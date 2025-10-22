@@ -62,8 +62,7 @@ class WhatsAppManager extends EventEmitter {
              authStrategy = new RemoteAuth({
                store,
                backupSyncIntervalMs: 300000,
-               clientId: config.whatsapp.clientId,
-               dataPath: config.whatsapp.authPath
+               session: config.whatsapp.clientId
              });
              console.log('🔐 Usando RemoteAuth con almacenamiento en MySQL');
            } catch (err) {
@@ -186,13 +185,29 @@ class WhatsAppManager extends EventEmitter {
    */
   async _handleIncomingMessage(message) {
     try {
-      // Ignorar mensajes propios y de grupos (opcional)
+      // Ignorar mensajes propios
       if (message.fromMe) return;
-      
+
+      // Ignorar conversaciones de estado y broadcasts
+      const fromId = message?.from || '';
+      if (!fromId || fromId === 'status@broadcast' || fromId.endsWith('@broadcast')) {
+        // No responder jamás a status/broadcast
+        return;
+      }
+
+      // Ignorar notificaciones del sistema y mensajes sin cuerpo (p. ej., borrados)
+      const type = message?.type;
+      if (type === 'revoked' || type === 'e2e_notification' || type === 'notification') {
+        return;
+      }
+      if (!message.body || !String(message.body).trim()) {
+        return;
+      }
+
       // Procesar mensaje a través del MessageManager
       const response = await this.messageManager.processMessage(message);
       
-      // Enviar respuesta
+      // Enviar respuesta solo si existe
       if (response) {
         await message.reply(response);
       }
@@ -312,6 +327,13 @@ class WhatsAppManager extends EventEmitter {
       }
 
       const chatId = number.includes('@') ? number : `${number}@c.us`;
+
+      // Bloquear envíos a status/broadcast
+      if (chatId === 'status@broadcast' || chatId.endsWith('@broadcast')) {
+        console.warn('🚫 Intento de envío bloqueado a status/broadcast:', chatId);
+        return false;
+      }
+
       await this.client.sendMessage(chatId, message);
       
       console.log(`📤 Mensaje enviado a ${number}: ${message.substring(0, 50)}...`);
