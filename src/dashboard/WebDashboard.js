@@ -10,6 +10,8 @@ const path = require('path');
 const cors = require('cors');
 const QRCode = require('qrcode');
 const config = require('../config/config');
+const SchedulerService = require('../services/SchedulerService');
+const { ConfigStorageAdapter } = require('../services/StorageAdapter');
 
 class WebDashboard {
   constructor(whatsappManager) {
@@ -26,7 +28,10 @@ class WebDashboard {
     this.currentQR = null;
     this.connectionStatus = 'disconnected';
     this.whatsappConnectionStatus = 'disconnected'; // Estado real de WhatsApp
-    
+
+    // Scheduler para horario comercial
+    this.scheduler = new SchedulerService(new ConfigStorageAdapter());
+
     this._setupMiddleware();
     this._setupRoutes();
     this._setupSocketHandlers();
@@ -56,9 +61,11 @@ class WebDashboard {
     });
 
     // API para obtener estado actual
-    this.app.get('/api/status', (req, res) => {
+    this.app.get('/api/status', async (req, res) => {
       const status = this.whatsappManager?.getStatus() || {};
-      const currentStatus = this._calculateCurrentStatus();
+      const currentStatus = await this._calculateCurrentStatus();
+      const within = await this.scheduler.isWithinSchedule();
+      const cfg = await this.scheduler.loadSchedule();
       
       res.json({
         status: currentStatus.status,
@@ -69,8 +76,11 @@ class WebDashboard {
         stats: status.messageStats || {},
         activeConversations: status.activeConversations || [],
         businessHours: {
-          enabled: status.messageStats?.businessHoursEnabled || false,
-          isWithinHours: status.messageStats?.isWithinBusinessHours || false
+          enabled: !!cfg.enabled,
+          timezone: cfg.timezone,
+          schedule: cfg.schedule,
+          outOfHoursMessage: cfg.outOfHoursMessage,
+          isWithinHours: within
         }
       });
     });
@@ -96,9 +106,36 @@ class WebDashboard {
     });
 
     // API para obtener configuración de horarios comerciales
-    this.app.get('/api/business-hours', (req, res) => {
-      const config = require('../config/config');
-      res.json(config.businessHours);
+    this.app.get('/api/business-hours', async (req, res) => {
+      try {
+        const cfg = await this.scheduler.loadSchedule();
+        res.json(cfg);
+      } catch (e) {
+        const config = require('../config/config');
+        res.json(config.businessHours);
+      }
+    });
+
+    // API para actualizar configuración de horarios comerciales
+    this.app.post('/api/business-hours', async (req, res) => {
+      try {
+        const newConfig = req.body;
+        // Validar la configuración
+        if (typeof newConfig.enabled !== 'boolean') {
+          return res.status(400).json({ error: 'enabled debe ser boolean' });
+        }
+        
+        // Guardar mediante scheduler/adapter
+        const updated = await this.scheduler.saveSchedule(newConfig);
+        
+        // Notificar a todos los clientes conectados
+        this.io.emit('business-hours-updated', updated);
+        
+        res.json({ success: true, config: updated });
+      } catch (error) {
+        console.error('Error actualizando horarios comerciales:', error);
+        res.status(500).json({ error: 'Error interno del servidor' });
+      }
     });
 
     // [REMOVED] API para generar QR a partir de parámetro `data`
@@ -107,28 +144,7 @@ class WebDashboard {
     // - La ruta /api/qr se usa para obtener el QR actual como imagen
     // Si se necesita en el futuro, se puede reintroducir con un path diferente (p.ej. /api/qr/generate)
 
-    // API para actualizar configuración de horarios comerciales
-    this.app.post('/api/business-hours', (req, res) => {
-      try {
-        const newConfig = req.body;
-        // Validar la configuración
-        if (typeof newConfig.enabled !== 'boolean') {
-          return res.status(400).json({ error: 'enabled debe ser boolean' });
-        }
-        
-        // Actualizar la configuración en memoria
-        const config = require('../../config/config.js');
-        Object.assign(config.businessHours, newConfig);
-        
-        // Notificar a todos los clientes conectados
-        this.io.emit('business-hours-updated', config.businessHours);
-        
-        res.json({ success: true, config: config.businessHours });
-      } catch (error) {
-        console.error('Error actualizando horarios comerciales:', error);
-        res.status(500).json({ error: 'Error interno del servidor' });
-      }
-    });
+    // Duplicate business-hours POST route removed; handled above via scheduler adapter.
 
     // API para obtener QR como imagen
     this.app.get('/api/qr', async (req, res) => {
@@ -235,11 +251,11 @@ class WebDashboard {
    * @private
    */
   _setupSocketHandlers() {
-    this.io.on('connection', (socket) => {
+    this.io.on('connection', async (socket) => {
       console.log('🌐 Cliente conectado al dashboard:', socket.id);
 
       // Enviar estado completo al conectarse
-      const currentStatus = this._calculateCurrentStatus();
+      const currentStatus = await this._calculateCurrentStatus();
       socket.emit('status', {
         status: currentStatus.status,
         statusType: currentStatus.type,
@@ -359,8 +375,8 @@ class WebDashboard {
    * Difunde el estado actual a todos los clientes conectados
    * @private
    */
-  _broadcastStatus() {
-    const currentStatus = this._calculateCurrentStatus();
+  async _broadcastStatus() {
+    const currentStatus = await this._calculateCurrentStatus();
     const statusData = {
       status: currentStatus.status,
       statusType: currentStatus.type,
@@ -379,7 +395,7 @@ class WebDashboard {
    * @returns {Object} Estado calculado con tipo y mensaje
    * @private
    */
-  _calculateCurrentStatus() {
+  async _calculateCurrentStatus() {
     // Estados explícitos del flujo de conexión del dashboard
     if (this.connectionStatus === 'qr_received') {
       return {
@@ -411,7 +427,7 @@ class WebDashboard {
       };
     }
     // Si está listo, considerar horario comercial
-    const isWithinBusinessHours = this._isWithinBusinessHours();
+    const isWithinBusinessHours = await this._isWithinBusinessHours();
     if (isWithinBusinessHours) {
       return {
         status: 'connected',
@@ -432,25 +448,9 @@ class WebDashboard {
    * @returns {boolean}
    * @private
    */
-  _isWithinBusinessHours() {
-    if (!config.businessHours.enabled) {
-      return true; // Si no están habilitados los horarios, siempre disponible
-    }
-
-    const now = new Date();
-    const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const currentDay = dayNames[now.getDay()];
-    const dayConfig = config.businessHours.schedule[currentDay];
-
-    if (!dayConfig || !dayConfig.enabled) {
-      return false;
-    }
-
-    const currentTime = now.getHours() * 100 + now.getMinutes();
-    const startTime = this._parseTime(dayConfig.start);
-    const endTime = this._parseTime(dayConfig.end);
-
-    return currentTime >= startTime && currentTime <= endTime;
+  async _isWithinBusinessHours() {
+    // Usar SchedulerService para respetar la zona horaria configurada
+    return await this.scheduler.isWithinSchedule();
   }
 
   /**

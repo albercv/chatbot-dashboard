@@ -3,8 +3,32 @@
  * Implementa patrón Observer y actualización en tiempo real
  */
 
+class LocalStorageAdapter {
+    async saveSchedule(schedule) {
+        try {
+            localStorage.setItem('businessHoursConfig', JSON.stringify(schedule));
+            return schedule;
+        } catch (e) {
+            console.warn('LocalStorageAdapter: error guardando schedule', e);
+            return schedule;
+        }
+    }
+
+    async loadSchedule() {
+        try {
+            const raw = localStorage.getItem('businessHoursConfig');
+            if (!raw) return null;
+            return JSON.parse(raw);
+        } catch (e) {
+            console.warn('LocalStorageAdapter: error cargando schedule', e);
+            return null;
+        }
+    }
+}
+
 class WhatsAppDashboard {
     constructor() {
+        this.storageAdapter = new LocalStorageAdapter();
         this.socket = null;
         this.isConnected = false;
         this.businessHoursConfig = null;
@@ -718,6 +742,9 @@ class WhatsAppDashboard {
 
             const payload = { enabled, timezone, outOfHoursMessage, schedule };
 
+            // Persistir en LocalStorage para cumplir el requisito de almacenamiento
+            await this.storageAdapter.saveSchedule(payload);
+
             const res = await fetch('/api/business-hours', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
@@ -790,6 +817,15 @@ class WhatsAppDashboard {
 
     async loadBusinessHoursConfig() {
         try {
+            // Primero intentar cargar desde LocalStorage
+            const localCfg = await this.storageAdapter.loadSchedule();
+            if (localCfg) {
+                this.setBusinessHoursConfig(localCfg);
+                this.addLog('info', 'Horario cargado desde LocalStorage');
+                return; // Evita sobreescribir con el servidor inmediatamente
+            }
+
+            // Fallback: cargar desde servidor
             const res = await fetch('/api/business-hours');
             if (res.ok) {
                 const config = await res.json();

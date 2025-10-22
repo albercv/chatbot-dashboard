@@ -5,6 +5,9 @@
 
 const axios = require('axios');
 const config = require('../config/config');
+// Agregar Scheduler para evitar llamadas fuera de horario
+const SchedulerService = require('../services/SchedulerService');
+const { ConfigStorageAdapter } = require('../services/StorageAdapter');
 
 class ApiService {
   constructor() {
@@ -19,6 +22,8 @@ class ApiService {
     });
 
     this._setupInterceptors();
+    // Inicializar scheduler (usa config en memoria)
+    this.scheduler = new SchedulerService(new ConfigStorageAdapter());
     ApiService.instance = this;
   }
 
@@ -92,6 +97,13 @@ class ApiService {
   async processMessage(message, sender, sessionId) {
     try {
       console.log(`📨 Procesando mensaje de ${sender}: ${message}`);
+
+      // Guard: si está fuera de horario NO llamar a la API
+      const within = await this.scheduler.isWithinSchedule();
+      if (!within) {
+        console.log('🕐 Fuera de horario: se omite llamada a la API');
+        return '';
+      }
 
       const payload = {
         messageType: 'USER-CHAT',

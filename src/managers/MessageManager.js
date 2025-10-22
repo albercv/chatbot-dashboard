@@ -6,41 +6,8 @@
 const ApiService = require('../services/ApiService');
 const config = require('../config/config');
 const { randomUUID } = require('crypto');
-
-/**
- * Utilidad para verificar horarios comerciales
- */
-class BusinessHoursChecker {
-  /**
-   * Verifica si el momento actual está dentro del horario comercial
-   * @returns {boolean} True si está en horario comercial
-   */
-  static isWithinBusinessHours() {
-    if (!config.businessHours.enabled) {
-      return true;
-    }
-
-    const now = new Date();
-    const dayNames = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
-    const currentDay = dayNames[now.getDay()];
-    const dayConfig = config.businessHours.schedule[currentDay];
-
-    if (!dayConfig || !dayConfig.enabled) {
-      return false;
-    }
-
-    const currentTime = now.toTimeString().slice(0, 5); // HH:MM format
-    return currentTime >= dayConfig.start && currentTime <= dayConfig.end;
-  }
-
-  /**
-   * Obtiene el mensaje de fuera de horario
-   * @returns {string} Mensaje configurado para fuera de horario
-   */
-  static getOutOfHoursMessage() {
-    return config.businessHours.outOfHoursMessage;
-  }
-}
+const SchedulerService = require('../services/SchedulerService');
+const { ConfigStorageAdapter } = require('../services/StorageAdapter');
 
 /**
  * Estrategia base para el procesamiento de mensajes
@@ -77,8 +44,8 @@ class GreetingStrategy extends MessageStrategy {
   }
 
   async process(message) {
-    // Delegar la respuesta al servicio externo en lugar de hardcodear
-    return await ApiService.processMessage(message.body, message.from, message.sessionId);
+    // Respuesta estática de saludo (no llama a la API)
+    return '¡Hola! 👋 ¿En qué puedo ayudarte hoy?\n\nUsa /help para ver comandos disponibles.';
   }
 }
 
@@ -164,6 +131,9 @@ class MessageManager {
     this.startTime = Date.now();
     this.whatsappClient = whatsappClient;
     this.activeConversations = new Map(); // Para trackear conversaciones activas
+
+    // Scheduler con adapter basado en config (permite migrar a DB sin tocar lógica)
+    this.scheduler = new SchedulerService(new ConfigStorageAdapter());
   }
 
   /**
@@ -187,9 +157,11 @@ class MessageManager {
       }
       
       // Verificar horarios comerciales después de trackear
-      if (!BusinessHoursChecker.isWithinBusinessHours()) {
-        console.log('🕐 Mensaje recibido fuera del horario comercial');
-        return BusinessHoursChecker.getOutOfHoursMessage();
+      const withinSchedule = await this.scheduler.isWithinSchedule();
+      if (!withinSchedule) {
+        console.log('🕐 Mensaje recibido fuera del horario configurado');
+        const offMsg = await this.scheduler.getMessageForCurrentTime();
+        return offMsg || config.responses.error;
       }
 
       // Mostrar indicador de "escribiendo..."
