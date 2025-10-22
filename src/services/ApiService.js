@@ -86,27 +86,67 @@ class ApiService {
    * Procesa un mensaje recibido de WhatsApp
    * @param {string} message - Mensaje recibido
    * @param {string} sender - Número del remitente
+   * @param {string} sessionId - UUID de la conversación
    * @returns {Promise<string>} Respuesta procesada
    */
-  async processMessage(message, sender) {
+  async processMessage(message, sender, sessionId) {
     try {
-      // Por ahora retorna respuesta por defecto
-      // Más adelante se implementará la lógica de la API
       console.log(`📨 Procesando mensaje de ${sender}: ${message}`);
-      
-      // Simulación de llamada a API (comentado para fase inicial)
-      /*
-      const response = await this.post('/process-message', {
-        message,
-        sender,
-        timestamp: new Date().toISOString()
+
+      const payload = {
+        messageType: 'USER-CHAT',
+        userMessage: message,
+        sessionId: sessionId
+      };
+
+      // Autenticación básica (override por variables de entorno si existen)
+      const username = process.env.API_BASIC_USER || 'e2dWeb';
+      const password = process.env.API_BASIC_PASSWORD || 'evolve2digital';
+
+      const response = await this.client.post('/webhook/userMessage', payload, {
+        auth: { username, password }
       });
-      return response.reply || config.responses.default;
-      */
-      
-      return config.responses.default;
+
+      const data = response.data;
+
+      // Determinar el texto de respuesta considerando arrays y "output"
+      let reply = '';
+      if (Array.isArray(data)) {
+        // Buscar el primer elemento con texto válido
+        for (const item of data) {
+          if (item && typeof item === 'object') {
+            if (typeof item.output === 'string' && item.output.trim()) { reply = item.output; break; }
+            if (typeof item.reply === 'string' && item.reply.trim()) { reply = item.reply; break; }
+            if (typeof item.response === 'string' && item.response.trim()) { reply = item.response; break; }
+            if (typeof item.message === 'string' && item.message.trim()) { reply = item.message; break; }
+            if (typeof item.text === 'string' && item.text.trim()) { reply = item.text; break; }
+          }
+        }
+      } else if (data && typeof data === 'object') {
+        reply = (typeof data.output === 'string' && data.output.trim())
+          || (typeof data.reply === 'string' && data.reply.trim())
+          || (typeof data.response === 'string' && data.response.trim())
+          || (typeof data.message === 'string' && data.message.trim())
+          || (typeof data.text === 'string' && data.text.trim())
+          || '';
+
+        // Si hay un objeto anidado en data.data, intentar extraer de ahí
+        if (!reply && data.data && typeof data.data === 'object') {
+          const nested = data.data;
+          reply = (typeof nested.output === 'string' && nested.output.trim())
+            || (typeof nested.reply === 'string' && nested.reply.trim())
+            || (typeof nested.response === 'string' && nested.response.trim())
+            || (typeof nested.message === 'string' && nested.message.trim())
+            || (typeof nested.text === 'string' && nested.text.trim())
+            || '';
+        }
+      }
+
+      // No usar mensaje hardcoded por defecto; si no hay texto, no respondemos
+      return reply || '';
     } catch (error) {
       console.error('❌ Error procesando mensaje:', error.message);
+      // En caso de error (timeout, auth, red), enviar mensaje de error
       return config.responses.error;
     }
   }
@@ -121,7 +161,7 @@ class ApiService {
     if (error.response) {
       // Error de respuesta del servidor
       const { status, data } = error.response;
-      return new Error(`API Error ${status}: ${data.message || 'Unknown error'}`);
+      return new Error(`API Error ${status}: ${data?.message || 'Unknown error'}`);
     } else if (error.request) {
       // Error de red
       return new Error('Network Error: No response from API');

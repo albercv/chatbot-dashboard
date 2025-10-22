@@ -5,6 +5,7 @@
 
 const ApiService = require('../services/ApiService');
 const config = require('../config/config');
+const { randomUUID } = require('crypto');
 
 /**
  * Utilidad para verificar horarios comerciales
@@ -76,8 +77,8 @@ class GreetingStrategy extends MessageStrategy {
   }
 
   async process(message) {
-    const sender = message.from.split('@')[0];
-    return `¡Hola! 👋 Soy tu bot en Raspberry Pi. ¿En qué puedo ayudarte?`;
+    // Delegar la respuesta al servicio externo en lugar de hardcodear
+    return await ApiService.processMessage(message.body, message.from, message.sessionId);
   }
 }
 
@@ -137,7 +138,8 @@ class DefaultStrategy extends MessageStrategy {
       // Procesar mensaje a través de la API
       const response = await ApiService.processMessage(
         message.body,
-        message.from
+        message.from,
+        message.sessionId
       );
       return response;
     } catch (error) {
@@ -177,6 +179,12 @@ class MessageManager {
       
       // Trackear conversación activa SIEMPRE (también fuera de horario)
       this.trackActiveConversation(message);
+      
+      // Asociar sessionId al mensaje para que las estrategias lo usen
+      const sessionId = this.activeConversations.get(message.from)?.sessionId;
+      if (sessionId) {
+        message.sessionId = sessionId;
+      }
       
       // Verificar horarios comerciales después de trackear
       if (!BusinessHoursChecker.isWithinBusinessHours()) {
@@ -234,13 +242,16 @@ class MessageManager {
    */
   trackActiveConversation(message) {
     const contact = message.from;
-    const contactName = message._data.notifyName || contact.split('@')[0];
+    const contactName = message._data?.notifyName || contact.split('@')[0];
+    const existing = this.activeConversations.get(contact);
+    const sessionId = existing?.sessionId || randomUUID();
     
     this.activeConversations.set(contact, {
       name: contactName,
       lastMessage: message.body,
       timestamp: new Date(),
-      messageCount: (this.activeConversations.get(contact)?.messageCount || 0) + 1
+      messageCount: (existing?.messageCount || 0) + 1,
+      sessionId
     });
 
     // Limpiar conversaciones inactivas (más de 1 hora)
@@ -253,44 +264,37 @@ class MessageManager {
   }
 
   /**
-   * Obtiene las conversaciones activas para el dashboard
-   * @returns {Array} Lista de conversaciones activas
+   * Obtiene la lista de conversaciones activas
+   * @returns {Array<Object>} Lista de conversaciones
    */
   getActiveConversations() {
-    return Array.from(this.activeConversations.entries()).map(([contact, data]) => ({
-      contact,
-      name: data.name,
-      lastMessage: data.lastMessage.substring(0, 50) + (data.lastMessage.length > 50 ? '...' : ''),
-      timestamp: data.timestamp,
-      messageCount: data.messageCount
-    }));
+    const conversations = [];
+    for (const [contact, data] of this.activeConversations.entries()) {
+      conversations.push({ contact, ...data });
+    }
+    return conversations;
   }
 
   /**
-   * Obtiene estadísticas del manager
-   * @returns {Object} Estadísticas de uso
+   * Obtiene estadísticas del bot
+   * @returns {Object} Objeto con estadísticas
    */
   getStats() {
-    const uptime = Date.now() - this.startTime;
-    
     return {
-      messagesProcessed: this.messageCount,
-      uptimeMs: uptime,
-      uptimeMinutes: Math.floor(uptime / 60000),
-      averageMessagesPerMinute: this.messageCount / (uptime / 60000) || 0,
+      totalMessages: this.messageCount,
+      uptime: Math.floor((Date.now() - this.startTime) / 1000),
       activeConversations: this.activeConversations.size,
-      businessHoursEnabled: config.businessHours.enabled,
-      isWithinBusinessHours: BusinessHoursChecker.isWithinBusinessHours()
+      businessHoursEnabled: config.businessHours.enabled
     };
   }
 
   /**
-   * Reinicia las estadísticas
+   * Reinicia las estadísticas del bot
    */
   resetStats() {
     this.messageCount = 0;
     this.startTime = Date.now();
-    console.log('📊 Estadísticas reiniciadas');
+    this.activeConversations.clear();
   }
 }
 

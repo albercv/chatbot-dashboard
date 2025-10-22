@@ -48,7 +48,7 @@ const config = {
 
   // Configuración de respuestas por defecto
   responses: {
-    default: '✅ Mensaje recibido correctamente',
+    default: '', // Eliminado mensaje hardcoded de "Mensaje recibido"
     error: '❌ Ha ocurrido un error. Intenta de nuevo más tarde.',
     processing: '⏳ Procesando tu solicitud...'
   },

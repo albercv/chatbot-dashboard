@@ -813,12 +813,14 @@ body {
 
 /* Estilos adicionales para el contenedor de QR por ID */
 #qrContainer {
-  display: inline-block;
+  /* Mantener comportamiento flex definido por .qr-container */
   padding: 20px;
   background: #fff;
   border-radius: 8px;
   box-shadow: 0 2px 10px rgba(0,0,0,0.1);
   margin: 20px 0;
+  width: 100%; /* Igualar ancho al contenedor de instrucciones */
+  box-sizing: border-box;
 }
 
 #qrContainer img {
