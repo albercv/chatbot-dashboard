@@ -9,6 +9,9 @@ const { execSync } = require('child_process');
 const { EventEmitter } = require('events');
 const config = require('../config/config');
 const MessageManager = require('./MessageManager');
+const SchedulerService = require('../services/SchedulerService');
+const { DbStorageAdapter, ConfigStorageAdapter } = require('../services/StorageAdapter');
+const StatsStorage = require('../services/StatsStorage');
 
 class WhatsAppManager extends EventEmitter {
   constructor() {
@@ -21,6 +24,13 @@ class WhatsAppManager extends EventEmitter {
     // Estado de inicialización para evitar condiciones de carrera
     this.isInitializing = false;
     this.initializationPromise = null;
+
+    // Monitor de actividad comercial
+    const AdapterCls = process.env.DB_HOST ? DbStorageAdapter : ConfigStorageAdapter;
+    this.scheduler = new SchedulerService(new AdapterCls());
+    this.statsStorage = process.env.DB_HOST ? new StatsStorage() : null;
+    this.activityInterval = null;
+    this.isActivePeriod = false;
   }
 
   /**
@@ -38,7 +48,7 @@ class WhatsAppManager extends EventEmitter {
         console.log('🚀 Inicializando WhatsApp Bot...');
         const chromiumPath = this._findChromium();
         if (!chromiumPath) {
-          throw new Error('No se encontró Chromium. Instálalo con: sudo apt install chromium');
+          console.warn('⚠️ No se encontró Chromium/Chrome en el sistema. Puppeteer usará su navegador por defecto.');
         }
         // Seleccionar estrategia de autenticación
         let authStrategy;
@@ -79,15 +89,24 @@ class WhatsAppManager extends EventEmitter {
           });
           console.log('🔐 Usando LocalAuth con almacenamiento en filesystem');
         }
+        const puppeteerOpts = { ...config.puppeteer };
+        if (chromiumPath) {
+          puppeteerOpts.executablePath = chromiumPath;
+        }
+        // Asegurar que no exista lock huérfano que bloquee el arranque del navegador
+        this._ensureCleanSessionDir();
         this.client = new Client({
           authStrategy,
-          puppeteer: {
-            executablePath: chromiumPath,
-            ...config.puppeteer
-          }
+          puppeteer: puppeteerOpts
         });
         // Inicializar MessageManager con referencia al cliente
         this.messageManager = new MessageManager(this.client);
+        // Cargar estadísticas persistidas
+        if (this.messageManager?.init) {
+          await this.messageManager.init();
+        }
+        // Iniciar monitor de actividad (minutal)
+        this._setupActivityMonitor();
         this._setupEventHandlers();
         await this.client.initialize();
       } catch (error) {
@@ -122,7 +141,8 @@ class WhatsAppManager extends EventEmitter {
       console.log('✅ Cliente WhatsApp listo y conectado.');
       console.log(`📱 Conectado como: ${this.client.info?.wid?.user || 'Usuario'}`);
       this._logSystemInfo();
-      
+      // Activar periodo si corresponde inmediatamente
+      this._activityTick().catch(e => console.warn('[ActiveTime] Error en tick inicial:', e.message));
       // Emitir evento para el dashboard
       this.emit('ready', {
         user: this.client.info?.wid?.user || 'Usuario',
@@ -155,8 +175,9 @@ class WhatsAppManager extends EventEmitter {
     this.client.on('disconnected', (reason) => {
       console.warn('⚠️ Cliente desconectado:', reason);
       this.isReady = false;
+      // Parar periodo activo si estuviera corriendo
+      this._stopActivityMonitor();
       this._handleDisconnection(reason);
-      
       // Emitir evento para el dashboard
       this.emit('disconnected', reason);
     });
@@ -176,6 +197,62 @@ class WhatsAppManager extends EventEmitter {
       // Emitir evento para el dashboard
       this.emit('error', error.message);
     });
+  }
+
+  // Monitor de tiempo activo (cada minuto dentro de horario y con conexión)
+  _setupActivityMonitor() {
+    try {
+      if (this.activityInterval) {
+        clearInterval(this.activityInterval);
+        this.activityInterval = null;
+      }
+      // Arrancar intervalo minutal
+      this.activityInterval = setInterval(() => {
+        this._activityTick().catch(e => console.warn('[ActiveTime] Error en tick:', e.message));
+      }, 60000);
+    } catch (e) {
+      console.warn('⚠️ No se pudo configurar el monitor de actividad:', e.message);
+    }
+  }
+
+  async _activityTick() {
+    try {
+      if (!this.statsStorage) return; // sin DB, no persistimos tiempo activo
+      const within = await this.scheduler.isWithinSchedule();
+      const connected = !!this.isReady;
+      if (connected && within) {
+        // Iniciar periodo si no está activo
+        if (!this.isActivePeriod) {
+          await this.statsStorage.startActivePeriod();
+          this.isActivePeriod = true;
+        } else {
+          // Sumamos un minuto al tiempo activo
+          await this.statsStorage.tickActiveMinute();
+        }
+        // Notificar dashboard para refrescar estadísticas
+        this.emit('status_update');
+      } else {
+        // Si estaba activo y salimos de horario o se desconecta, cerramos periodo
+        if (this.isActivePeriod) {
+          this.statsStorage.stopActivePeriod().catch(e => console.warn('[ActiveTime] Error al cerrar periodo:', e.message));
+          this.isActivePeriod = false;
+          this.emit('status_update');
+        }
+      }
+    } catch (e) {
+      console.warn('[ActiveTime] Tick excepción:', e.message);
+    }
+  }
+
+  _stopActivityMonitor() {
+    if (this.activityInterval) {
+      clearInterval(this.activityInterval);
+      this.activityInterval = null;
+    }
+    if (this.statsStorage && this.isActivePeriod) {
+      this.statsStorage.stopActivePeriod().catch(e => console.warn('[ActiveTime] Error al detener periodo activo:', e.message));
+      this.isActivePeriod = false;
+    }
   }
 
   /**
@@ -349,15 +426,28 @@ class WhatsAppManager extends EventEmitter {
    * Obtiene el estado del cliente
    * @returns {Object} Estado actual del cliente
    */
-  getStatus() {
+  async getStatus() {
+    const baseStats = this.messageManager?.getStats() || {};
+    let activeSeconds = 0;
+    if (this.statsStorage) {
+      try {
+        activeSeconds = await this.statsStorage.getActiveSeconds();
+      } catch (e) {
+        activeSeconds = 0;
+      }
+    }
+
     const status = {
       isReady: this.isReady,
       reconnectAttempts: this.reconnectAttempts,
-      messageStats: this.messageManager?.getStats() || {},
+      messageStats: {
+        ...baseStats,
+        activeTimeSeconds: activeSeconds,
+        activeTimeHours: Number((activeSeconds / 3600).toFixed(2))
+      },
       clientInfo: this.client?.info || null
     };
 
-    // Agregar conversaciones activas si MessageManager está disponible
     if (this.messageManager) {
       status.activeConversations = this.messageManager.getActiveConversations();
     }
@@ -379,6 +469,7 @@ class WhatsAppManager extends EventEmitter {
       if (this.client) {
         await this.client.destroy();
       }
+      this._stopActivityMonitor();
       this.isReady = false;
       console.log('✅ Conexión cerrada correctamente');
     } catch (error) {
@@ -396,12 +487,33 @@ class WhatsAppManager extends EventEmitter {
           console.warn('⚠️ Error destruyendo cliente durante cierre forzado:', error.message);
         }
       }
+      this._stopActivityMonitor();
       this.isReady = false;
       this.isInitializing = false;
       this.initializationPromise = null;
       console.log('✅ Conexión cerrada (forzada)');
     } catch (error) {
       console.error('❌ Error en cierre forzado:', error.message);
+    }
+  }
+
+  _ensureCleanSessionDir() {
+    try {
+      const fs = require('fs');
+      const path = require('path');
+      const sessionDir = path.resolve(process.cwd(), config.whatsapp.authPath, `session-${config.whatsapp.clientId}`);
+      const lockFile = path.join(sessionDir, 'SingletonLock');
+      if (fs.existsSync(lockFile)) {
+        console.warn('🧹 Encontrado SingletonLock huérfano, eliminando sesión para evitar errores de Chrome.');
+        try {
+          fs.rmSync(sessionDir, { recursive: true, force: true });
+          console.log('🗑️ Sesión local eliminada por limpieza de lock.');
+        } catch (e) {
+          console.warn('⚠️ No se pudo eliminar la sesión durante limpieza:', e.message);
+        }
+      }
+    } catch (e) {
+      console.warn('⚠️ Error comprobando lock de sesión:', e.message);
     }
   }
 

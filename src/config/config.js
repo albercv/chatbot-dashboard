@@ -49,7 +49,7 @@ const config = {
 
   // Configuración del dashboard
   dashboard: {
-    port: process.env.DASHBOARD_PORT || 3000,
+    port: process.env.DASHBOARD_PORT || 3001,
     host: process.env.DASHBOARD_HOST || 'localhost',
     enabled: process.env.DASHBOARD_ENABLED !== 'false'
   },

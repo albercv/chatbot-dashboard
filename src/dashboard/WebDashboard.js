@@ -63,7 +63,7 @@ class WebDashboard {
 
     // API para obtener estado actual
     this.app.get('/api/status', async (req, res) => {
-      const status = this.whatsappManager?.getStatus() || {};
+      const status = await (this.whatsappManager?.getStatus() || Promise.resolve({}));
       const currentStatus = await this._calculateCurrentStatus();
       const within = await this.scheduler.isWithinSchedule();
       const cfg = await this.scheduler.loadSchedule();
@@ -93,17 +93,20 @@ class WebDashboard {
     // API simple de verificación de conexión (prueba)
     this.app.get('/api/connection-check', (req, res) => {
       try {
-        const status = this.whatsappManager?.getStatus() || {};
-        const connected = !!status.isReady;
-        res.json({ connected });
+        const statusPromise = this.whatsappManager?.getStatus();
+        if (!statusPromise) return res.json({ connected: false });
+        statusPromise.then(status => {
+          const connected = !!status.isReady;
+          res.json({ connected });
+        }).catch(() => res.json({ connected: false }));
       } catch (error) {
         res.json({ connected: false });
       }
     });
 
     // API para obtener conversaciones activas
-    this.app.get('/api/conversations', (req, res) => {
-      const status = this.whatsappManager?.getStatus() || {};
+    this.app.get('/api/conversations', async (req, res) => {
+      const status = await (this.whatsappManager?.getStatus() || Promise.resolve({}));
       res.json({
         conversations: status.activeConversations || [],
         total: status.activeConversations?.length || 0
@@ -268,14 +271,15 @@ class WebDashboard {
 
       // Enviar estado completo al conectarse
       const currentStatus = await this._calculateCurrentStatus();
+      const status = await (this.whatsappManager?.getStatus() || Promise.resolve({}));
       socket.emit('status', {
         status: currentStatus.status,
         statusType: currentStatus.type,
         statusMessage: currentStatus.message,
         qr: this.currentQR,
         timestamp: new Date().toISOString(),
-        stats: this.whatsappManager?.messageManager?.getStats() || {},
-        activeConversations: this.whatsappManager?.messageManager?.getActiveConversations() || []
+        stats: status.messageStats || {},
+        activeConversations: status.activeConversations || []
       });
 
       socket.on('disconnect', () => {
@@ -389,6 +393,7 @@ class WebDashboard {
    */
   async _broadcastStatus() {
     const currentStatus = await this._calculateCurrentStatus();
+    const status = await (this.whatsappManager?.getStatus() || Promise.resolve({}));
     const statusData = {
       status: currentStatus.status,
       statusType: currentStatus.type,
@@ -505,6 +510,9 @@ class WebDashboard {
       try {
         this.server.listen(this.port, () => {
           console.log(`🌐 Dashboard web iniciado en http://localhost:${this.port}`);
+          // Heartbeat de estado cada minuto
+          if (this.statusHeartbeatInterval) clearInterval(this.statusHeartbeatInterval);
+          this.statusHeartbeatInterval = setInterval(() => this._broadcastStatus(), 60000);
           resolve();
         });
       } catch (error) {
@@ -520,6 +528,10 @@ class WebDashboard {
    */
   async stop() {
     return new Promise((resolve) => {
+      if (this.statusHeartbeatInterval) {
+        clearInterval(this.statusHeartbeatInterval);
+        this.statusHeartbeatInterval = null;
+      }
       this.server.close(() => {
         console.log('🌐 Dashboard web detenido');
         resolve();

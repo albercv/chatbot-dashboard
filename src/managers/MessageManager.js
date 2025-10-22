@@ -8,6 +8,7 @@ const config = require('../config/config');
 const { randomUUID } = require('crypto');
 const SchedulerService = require('../services/SchedulerService');
 const { DbStorageAdapter, ConfigStorageAdapter } = require('../services/StorageAdapter');
+const StatsStorage = require('../services/StatsStorage');
 
 /**
  * Estrategia base para el procesamiento de mensajes
@@ -136,6 +137,33 @@ class MessageManager {
     // Scheduler con adapter basado en config (permite migrar a DB sin tocar lógica)
     const AdapterCls = process.env.DB_HOST ? DbStorageAdapter : ConfigStorageAdapter;
     this.scheduler = new SchedulerService(new AdapterCls());
+
+    // Persistencia de estadísticas (usa DB si está configurada)
+    this.statsStorage = process.env.DB_HOST ? new StatsStorage() : null;
+  }
+
+  async init() {
+    // Cargar estadísticas persistidas si hay almacenamiento disponible
+    if (this.statsStorage) {
+      try {
+        const botStats = await this.statsStorage.loadBotStats();
+        this.messageCount = botStats?.total_messages || 0;
+        const convs = await this.statsStorage.getActiveConversations();
+        this.activeConversations.clear();
+        for (const c of convs) {
+          this.activeConversations.set(c.contact, {
+            name: c.name || c.contact.split('@')[0],
+            lastMessage: c.lastMessage || '',
+            timestamp: c.timestamp || new Date(),
+            messageCount: c.messageCount || 0,
+            sessionId: c.sessionId || randomUUID()
+          });
+        }
+        console.log(`📊 Estadísticas cargadas: total_messages=${this.messageCount}, conversaciones=${this.activeConversations.size}`);
+      } catch (e) {
+        console.warn('⚠️ No se pudieron cargar estadísticas persistidas:', e.message);
+      }
+    }
   }
 
   /**
@@ -146,6 +174,9 @@ class MessageManager {
   async processMessage(message) {
     try {
       this.messageCount++;
+      if (this.statsStorage) {
+        try { await this.statsStorage.incrementTotalMessages(1); } catch (e) { console.warn('[Stats] Error incrementando total_messages:', e.message); }
+      }
       
       console.log(`📨 Mensaje #${this.messageCount} de ${message.from}: ${message.body}`);
       
@@ -228,11 +259,23 @@ class MessageManager {
       sessionId
     });
 
+    // Persistir en DB
+    if (this.statsStorage) {
+      this.statsStorage.upsertActiveConversation({
+        contact,
+        name: contactName,
+        lastMessage: message.body,
+        timestamp: new Date(),
+        sessionId
+      }).catch(e => console.warn('[Stats] Error actualizando conversación:', e.message));
+      this.statsStorage.pruneInactiveConversations(1).catch(() => {});
+    }
+
     // Limpiar conversaciones inactivas (más de 1 hora)
     const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    for (const [contact, data] of this.activeConversations.entries()) {
+    for (const [contactKey, data] of this.activeConversations.entries()) {
       if (data.timestamp < oneHourAgo) {
-        this.activeConversations.delete(contact);
+        this.activeConversations.delete(contactKey);
       }
     }
   }
@@ -256,9 +299,10 @@ class MessageManager {
   getStats() {
     return {
       totalMessages: this.messageCount,
-      uptime: Math.floor((Date.now() - this.startTime) / 1000),
+      uptime: (Date.now() - this.startTime), // milisegundos para el frontend
       activeConversations: this.activeConversations.size,
-      businessHoursEnabled: config.businessHours.enabled
+      businessHoursEnabled: config.businessHours.enabled,
+      memoryUsage: process.memoryUsage().heapUsed
     };
   }
 
@@ -269,6 +313,10 @@ class MessageManager {
     this.messageCount = 0;
     this.startTime = Date.now();
     this.activeConversations.clear();
+    if (this.statsStorage) {
+      this.statsStorage.resetBotStats().catch(e => console.warn('[Stats] Error reseteando bot_stats:', e.message));
+      this.statsStorage.clearAllConversations().catch(e => console.warn('[Stats] Error limpiando conversation_stats:', e.message));
+    }
   }
 }
 

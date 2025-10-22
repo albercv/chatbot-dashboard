@@ -479,8 +479,18 @@ class WhatsAppDashboard {
         if (this.memoryElement && stats.memoryUsage) {
             this.memoryElement.textContent = `${(stats.memoryUsage / 1024 / 1024).toFixed(2)} MB`;
         }
-        if (this.uptimeElement && stats.uptime) {
-            this.uptimeElement.textContent = this.formatUptime(stats.uptime);
+        if (this.uptimeElement) {
+            const hasActiveHours = typeof stats.activeTimeHours === 'number' && !Number.isNaN(stats.activeTimeHours);
+            const hasActiveSeconds = typeof stats.activeTimeSeconds === 'number' && !Number.isNaN(stats.activeTimeSeconds);
+            if (hasActiveHours || hasActiveSeconds) {
+                const hours = hasActiveHours ? stats.activeTimeHours : (stats.activeTimeSeconds / 3600);
+                const wholeHours = Math.floor(hours);
+                const minutes = Math.round((hours - wholeHours) * 60);
+                this.uptimeElement.textContent = `${wholeHours} h ${minutes} m`;
+            } else if (stats.uptime) {
+                // Fallback al uptime clásico si no hay tiempo activo
+                this.uptimeElement.textContent = this.formatUptime(stats.uptime);
+            }
         }
     }
 
