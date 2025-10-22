@@ -3,7 +3,7 @@
  * Implementa patrón Observer y manejo robusto de errores
  */
 
-const { Client, LocalAuth } = require('whatsapp-web.js');
+const { Client, LocalAuth, RemoteAuth } = require('whatsapp-web.js');
 const qrcode = require('qrcode-terminal');
 const { execSync } = require('child_process');
 const { EventEmitter } = require('events');
@@ -40,11 +40,48 @@ class WhatsAppManager extends EventEmitter {
         if (!chromiumPath) {
           throw new Error('No se encontró Chromium. Instálalo con: sudo apt install chromium');
         }
-        this.client = new Client({
-          authStrategy: new LocalAuth({ 
+        // Seleccionar estrategia de autenticación
+        let authStrategy;
+        if (config.whatsapp.authMode === 'remote') {
+           try {
+             const { MysqlStore } = require('wwebjs-mysql');
+             const { pool } = require('../services/db');
+             const tableInfo = {
+               table: config.whatsapp.remote?.table || 'wsp_sessions',
+               session_column: 'session_name',
+               data_column: 'data',
+               updated_at_column: 'updated_at'
+             };
+             const store = new MysqlStore({ pool, tableInfo });
+             // Crear tabla si no existe
+             if (typeof store.setup === 'function') {
+               await store.setup();
+               console.log('📦 Tabla de sesiones verificada/creada:', tableInfo.table);
+             }
+             this.remoteStore = store;
+             authStrategy = new RemoteAuth({
+               store,
+               backupSyncIntervalMs: 300000,
+               clientId: config.whatsapp.clientId,
+               dataPath: config.whatsapp.authPath
+             });
+             console.log('🔐 Usando RemoteAuth con almacenamiento en MySQL');
+           } catch (err) {
+             console.warn('⚠️ No se pudo configurar RemoteAuth, usando LocalAuth. Motivo:', err.message);
+             authStrategy = new LocalAuth({ 
+               clientId: config.whatsapp.clientId,
+               dataPath: config.whatsapp.authPath
+             });
+           }
+        } else {
+          authStrategy = new LocalAuth({ 
             clientId: config.whatsapp.clientId,
             dataPath: config.whatsapp.authPath
-          }),
+          });
+          console.log('🔐 Usando LocalAuth con almacenamiento en filesystem');
+        }
+        this.client = new Client({
+          authStrategy,
           puppeteer: {
             executablePath: chromiumPath,
             ...config.puppeteer
@@ -343,6 +380,28 @@ class WhatsAppManager extends EventEmitter {
       console.log('✅ Conexión cerrada (forzada)');
     } catch (error) {
       console.error('❌ Error en cierre forzado:', error.message);
+    }
+  }
+
+  /**
+   * Elimina la sesión almacenada (local o remota) para forzar nuevo QR
+   */
+  async deleteSession() {
+    try {
+      if (this.remoteStore) {
+        await this.remoteStore.delete({ session: config.whatsapp.clientId });
+        console.log('🗑️ Sesión remota eliminada en MySQL');
+      }
+      // Eliminar sesión local en filesystem
+      const fs = require('fs');
+      const path = require('path');
+      const sessionDir = path.resolve(process.cwd(), config.whatsapp.authPath, `session-${config.whatsapp.clientId}`);
+      if (fs.existsSync(sessionDir)) {
+        fs.rmSync(sessionDir, { recursive: true, force: true });
+        console.log('🗑️ Sesión local eliminada');
+      }
+    } catch (error) {
+      console.warn('⚠️ No se pudo eliminar la sesión:', error.message);
     }
   }
 }

@@ -10,11 +10,14 @@ const {
   DB_PORT = '3307',
   DB_USER,
   DB_PASSWORD,
-  DB_NAME
+  DB_NAME,
+  DB_DATABASE // alias común
 } = process.env;
 
-if (!DB_USER || !DB_PASSWORD || !DB_NAME) {
-  console.warn('[DB] Faltan variables de entorno DB_USER/DB_PASSWORD/DB_NAME. Se usará el adaptador de configuración local si no se proporcionan.');
+const databaseName = DB_NAME || DB_DATABASE;
+
+if (!DB_USER || !DB_PASSWORD || !databaseName) {
+  console.warn('[DB] Faltan variables de entorno DB_USER/DB_PASSWORD/DB_NAME(DB_DATABASE). RemoteAuth no podrá usarse.');
 }
 
 const pool = mysql.createPool({
@@ -22,7 +25,7 @@ const pool = mysql.createPool({
   port: Number(DB_PORT),
   user: DB_USER,
   password: DB_PASSWORD,
-  database: DB_NAME,
+  database: databaseName,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0,

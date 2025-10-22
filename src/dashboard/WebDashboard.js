@@ -76,6 +76,10 @@ class WebDashboard {
         timestamp: new Date().toISOString(),
         stats: status.messageStats || {},
         activeConversations: status.activeConversations || [],
+        auth: {
+          mode: config.whatsapp.authMode,
+          store: (config.whatsapp.authMode === 'remote' && this.whatsappManager?.remoteStore) ? 'remote-mysql' : 'local-fs'
+        },
         businessHours: {
           enabled: !!cfg.enabled,
           timezone: cfg.timezone,
@@ -182,13 +186,20 @@ class WebDashboard {
           }
           
           // Limpiar la sesión guardada para forzar nuevo QR (usa configuración)
-          const fs = require('fs');
-          const path = require('path');
-          const sessionDir = path.resolve(process.cwd(), config.whatsapp.authPath, `session-${config.whatsapp.clientId}`);
-          
-          if (fs.existsSync(sessionDir)) {
-            console.log('🗑️ Eliminando sesión guardada para generar nuevo QR...');
-            fs.rmSync(sessionDir, { recursive: true, force: true });
+          try {
+            if (this.whatsappManager?.deleteSession) {
+              await this.whatsappManager.deleteSession();
+            } else {
+              const fs = require('fs');
+              const path = require('path');
+              const sessionDir = path.resolve(process.cwd(), config.whatsapp.authPath, `session-${config.whatsapp.clientId}`);
+              if (fs.existsSync(sessionDir)) {
+                console.log('🗑️ Eliminando sesión guardada para generar nuevo QR...');
+                fs.rmSync(sessionDir, { recursive: true, force: true });
+              }
+            }
+          } catch (err) {
+            console.warn('⚠️ No se pudo limpiar sesión guardada:', err.message);
           }
           
           // Actualizar estado en el dashboard

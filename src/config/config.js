@@ -8,7 +8,11 @@ const config = {
   whatsapp: {
     clientId: process.env.WHATSAPP_CLIENT_ID || 'whatsapp-bot-rpi',
     authPath: process.env.WHATSAPP_AUTH_PATH || '.wwebjs_auth',
-    maxRetries: parseInt(process.env.WHATSAPP_MAX_RETRIES || '5', 10)
+    maxRetries: parseInt(process.env.WHATSAPP_MAX_RETRIES || '5', 10),
+    authMode: process.env.WHATSAPP_AUTH_MODE || 'local', // 'local' | 'remote'
+    remote: {
+      table: process.env.WHATSAPP_REMOTE_TABLE || 'wsp_sessions'
+    }
   },
 
   // Configuración de Puppeteer
