@@ -130,6 +130,8 @@ class MessageManager {
     ];
     
     this.messageCount = 0;
+    this.sentMessageCount = 0;
+    this.receivedMessageCount = 0;
     this.startTime = Date.now();
     this.whatsappClient = whatsappClient;
     this.activeConversations = new Map(); // Para trackear conversaciones activas
@@ -148,6 +150,8 @@ class MessageManager {
       try {
         const botStats = await this.statsStorage.loadBotStats();
         this.messageCount = botStats?.total_messages || 0;
+        this.sentMessageCount = botStats?.sent_messages || 0;
+        this.receivedMessageCount = botStats?.received_messages || 0;
         const convs = await this.statsStorage.getActiveConversations();
         this.activeConversations.clear();
         for (const c of convs) {
@@ -159,7 +163,7 @@ class MessageManager {
             sessionId: c.sessionId || randomUUID()
           });
         }
-        console.log(`📊 Estadísticas cargadas: total_messages=${this.messageCount}, conversaciones=${this.activeConversations.size}`);
+        console.log(`📊 Estadísticas cargadas: total_messages=${this.messageCount}, enviados=${this.sentMessageCount}, recibidos=${this.receivedMessageCount}, conversaciones=${this.activeConversations.size}`);
       } catch (e) {
         console.warn('⚠️ No se pudieron cargar estadísticas persistidas:', e.message);
       }
@@ -173,9 +177,23 @@ class MessageManager {
    */
   async processMessage(message) {
     try {
+      // Contabilizar mensaje recibido
       this.messageCount++;
+      this.receivedMessageCount++;
       if (this.statsStorage) {
         try { await this.statsStorage.incrementTotalMessages(1); } catch (e) { console.warn('[Stats] Error incrementando total_messages:', e.message); }
+        try { await this.statsStorage.incrementReceivedMessages(1); } catch (e) { console.warn('[Stats] Error incrementando received_messages:', e.message); }
+        try {
+          const sessionId = this.activeConversations.get(message.from)?.sessionId;
+          await this.statsStorage.saveMessage('in', {
+            contact: message.from,
+            name: message._data?.notifyName || message.from.split('@')[0],
+            message: message.body,
+            timestamp: new Date(),
+            messageId: (message.id && (message.id._serialized || message.id.id)) || null,
+            sessionId
+          });
+        } catch (e) { console.warn('[Stats] Error guardando mensaje entrante:', e.message); }
       }
       
       console.log(`📨 Mensaje #${this.messageCount} de ${message.from}: ${message.body}`);
@@ -198,7 +216,7 @@ class MessageManager {
       }
 
       // Mostrar indicador de "escribiendo..."
-      if (this.whatsappClient) {
+      if (this.whatsappClient && this.whatsappClient.sendStateTyping) {
         await this.showTypingIndicator(message.from);
       }
 
@@ -213,13 +231,43 @@ class MessageManager {
       // Procesar mensaje con la estrategia seleccionada
       const response = await strategy.process(message);
       
-      console.log(`📤 Respuesta enviada: ${response.substring(0, 50)}...`);
+      console.log(`📤 Respuesta generada: ${response.substring(0, 50)}...`);
       
       return response;
       
     } catch (error) {
       console.error('❌ Error en MessageManager:', error.message);
       return config.responses.error;
+    }
+  }
+
+  /**
+   * Registra un mensaje saliente (respuesta o envío manual)
+   * @param {Object} params
+   * @param {string} params.to - Contacto destino (chatId)
+   * @param {string} params.content - Contenido del mensaje
+   * @param {string} [params.sessionId] - ID de sesión si aplica
+   */
+  async registerSentMessage({ to, content, sessionId }) {
+    try {
+      this.messageCount++;
+      this.sentMessageCount++;
+      if (this.statsStorage) {
+        try { await this.statsStorage.incrementTotalMessages(1); } catch (e) { console.warn('[Stats] Error incrementando total_messages (out):', e.message); }
+        try { await this.statsStorage.incrementSentMessages(1); } catch (e) { console.warn('[Stats] Error incrementando sent_messages:', e.message); }
+        try {
+          await this.statsStorage.saveMessage('out', {
+            contact: to,
+            name: null,
+            message: content,
+            timestamp: new Date(),
+            messageId: null,
+            sessionId
+          });
+        } catch (e) { console.warn('[Stats] Error guardando mensaje saliente:', e.message); }
+      }
+    } catch (e) {
+      console.warn('⚠️ Error registrando mensaje saliente:', e.message);
     }
   }
 
@@ -298,7 +346,9 @@ class MessageManager {
    */
   getStats() {
     return {
-      totalMessages: this.messageCount,
+      totalMessages: this.sentMessageCount + this.receivedMessageCount,
+      sentMessages: this.sentMessageCount,
+      receivedMessages: this.receivedMessageCount,
       uptime: (Date.now() - this.startTime), // milisegundos para el frontend
       activeConversations: this.activeConversations.size,
       businessHoursEnabled: config.businessHours.enabled,
@@ -311,6 +361,8 @@ class MessageManager {
    */
   resetStats() {
     this.messageCount = 0;
+    this.sentMessageCount = 0;
+    this.receivedMessageCount = 0;
     this.startTime = Date.now();
     this.activeConversations.clear();
     if (this.statsStorage) {

@@ -287,6 +287,9 @@ class WhatsAppManager extends EventEmitter {
       // Enviar respuesta solo si existe
       if (response) {
         await message.reply(response);
+        // Registrar mensaje saliente en estadísticas
+        const sessionId = this.messageManager.activeConversations.get(message.from)?.sessionId || message.sessionId;
+        await this.messageManager.registerSentMessage({ to: message.from, content: response, sessionId });
       }
       
       // Notificar al dashboard que hay actualización de estado/conversaciones
@@ -297,6 +300,9 @@ class WhatsAppManager extends EventEmitter {
       
       try {
         await message.reply(config.responses.error);
+        // Intentar registrar el mensaje de error como saliente
+        const sessionId = this.messageManager.activeConversations.get(message.from)?.sessionId || message.sessionId;
+        await this.messageManager.registerSentMessage({ to: message.from, content: config.responses.error, sessionId });
       } catch (replyError) {
         console.error('❌ Error enviando respuesta de error:', replyError.message);
       }
@@ -414,6 +420,8 @@ class WhatsAppManager extends EventEmitter {
       await this.client.sendMessage(chatId, message);
       
       console.log(`📤 Mensaje enviado a ${number}: ${message.substring(0, 50)}...`);
+      // Registrar mensaje saliente en estadísticas
+      await this.messageManager.registerSentMessage({ to: chatId, content: message, sessionId: null });
       return true;
       
     } catch (error) {

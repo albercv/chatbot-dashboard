@@ -55,6 +55,9 @@ class WhatsAppDashboard {
         this.uptimeElement = document.getElementById('uptime');
         this.memoryElement = document.getElementById('memory');
         this.messagesElement = document.getElementById('messages');
+        this.totalMessagesElement = document.getElementById('totalMessages');
+        this.sentMessagesElement = document.getElementById('sentMessages');
+        this.receivedMessagesElement = document.getElementById('receivedMessages');
         this.logsContainer = document.getElementById('logs');
         
         // Business hours elements
@@ -475,6 +478,15 @@ class WhatsAppDashboard {
         if (!stats) return;
         if (this.messagesElement) {
             this.messagesElement.textContent = stats.totalMessages || 0;
+        }
+        if (this.totalMessagesElement) {
+            this.totalMessagesElement.textContent = stats.totalMessages || 0;
+        }
+        if (this.sentMessagesElement) {
+            this.sentMessagesElement.textContent = stats.sentMessages || 0;
+        }
+        if (this.receivedMessagesElement) {
+            this.receivedMessagesElement.textContent = stats.receivedMessages || 0;
         }
         if (this.memoryElement && stats.memoryUsage) {
             this.memoryElement.textContent = `${(stats.memoryUsage / 1024 / 1024).toFixed(2)} MB`;
