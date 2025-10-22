@@ -4,6 +4,10 @@
  * Implementa arquitectura limpia con separación de responsabilidades
  */
 
+// Cargar variables de entorno desde .env.local antes de importar otros módulos
+const path = require('path');
+require('dotenv').config({ path: path.resolve(process.cwd(), '.env.local') });
+
 const WhatsAppManager = require('./src/managers/WhatsAppManager');
 const WebDashboard = require('./src/dashboard/WebDashboard');
 const config = require('./src/config/config');

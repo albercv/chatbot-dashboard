@@ -7,7 +7,7 @@ const ApiService = require('../services/ApiService');
 const config = require('../config/config');
 const { randomUUID } = require('crypto');
 const SchedulerService = require('../services/SchedulerService');
-const { ConfigStorageAdapter } = require('../services/StorageAdapter');
+const { DbStorageAdapter, ConfigStorageAdapter } = require('../services/StorageAdapter');
 
 /**
  * Estrategia base para el procesamiento de mensajes
@@ -54,7 +54,8 @@ class GreetingStrategy extends MessageStrategy {
  */
 class SystemCommandStrategy extends MessageStrategy {
   canHandle(message) {
-    return message.body.toLowerCase().startsWith('/');
+    // Solo el administrador puede ejecutar comandos del sistema
+    return message.body.toLowerCase().startsWith('/') && message.from === config.admin.number;
   }
 
   async process(message) {
@@ -123,7 +124,7 @@ class MessageManager {
   constructor(whatsappClient = null) {
     this.strategies = [
       new SystemCommandStrategy(),
-      new GreetingStrategy(),
+      // new GreetingStrategy(), // Deshabilitado: respuesta de saludo genérica no deseada
       new DefaultStrategy() // Debe ser la última (fallback)
     ];
     
@@ -133,7 +134,8 @@ class MessageManager {
     this.activeConversations = new Map(); // Para trackear conversaciones activas
 
     // Scheduler con adapter basado en config (permite migrar a DB sin tocar lógica)
-    this.scheduler = new SchedulerService(new ConfigStorageAdapter());
+    const AdapterCls = process.env.DB_HOST ? DbStorageAdapter : ConfigStorageAdapter;
+    this.scheduler = new SchedulerService(new AdapterCls());
   }
 
   /**

@@ -11,7 +11,7 @@ const cors = require('cors');
 const QRCode = require('qrcode');
 const config = require('../config/config');
 const SchedulerService = require('../services/SchedulerService');
-const { ConfigStorageAdapter } = require('../services/StorageAdapter');
+const { DbStorageAdapter, ConfigStorageAdapter } = require('../services/StorageAdapter');
 
 class WebDashboard {
   constructor(whatsappManager) {
@@ -30,7 +30,8 @@ class WebDashboard {
     this.whatsappConnectionStatus = 'disconnected'; // Estado real de WhatsApp
 
     // Scheduler para horario comercial
-    this.scheduler = new SchedulerService(new ConfigStorageAdapter());
+    const AdapterCls = process.env.DB_HOST ? DbStorageAdapter : ConfigStorageAdapter;
+    this.scheduler = new SchedulerService(new AdapterCls());
 
     this._setupMiddleware();
     this._setupRoutes();

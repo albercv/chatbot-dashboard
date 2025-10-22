@@ -6,13 +6,12 @@
 const config = {
   // Configuración de WhatsApp Web
   whatsapp: {
-    clientId: 'whatsapp-bot-rpi',
-    authPath: './.wwebjs_auth',
-    sessionTimeout: 30000, // 30 segundos
-    maxRetries: 3
+    clientId: process.env.WHATSAPP_CLIENT_ID || 'whatsapp-bot-rpi',
+    authPath: process.env.WHATSAPP_AUTH_PATH || '.wwebjs_auth',
+    maxRetries: parseInt(process.env.WHATSAPP_MAX_RETRIES || '5', 10)
   },
 
-  // Configuración de Puppeteer optimizada para Raspberry Pi
+  // Configuración de Puppeteer
   puppeteer: {
     headless: true,
     args: [
@@ -23,41 +22,38 @@ const config = {
       '--no-zygote',
       '--disable-background-timer-throttling',
       '--disable-backgrounding-occluded-windows',
-      '--disable-renderer-backgrounding',
-      '--memory-pressure-off'
+      '--disable-renderer-backgrounding'
     ]
   },
 
   // Configuración de la API externa
   api: {
-    baseUrl: 'https://api.evolve2digital.com',
-    timeout: 10000, // 10 segundos
-    retries: 2,
+    baseUrl: process.env.API_BASE_URL || 'https://api.evolve2digital.com',
+    timeout: parseInt(process.env.API_TIMEOUT || '10000', 10),
     headers: {
       'Content-Type': 'application/json',
       'User-Agent': 'WhatsApp-Bot-RPI/1.0.0'
     }
   },
 
-  // Configuración de logging
-  logging: {
-    level: process.env.LOG_LEVEL || 'info',
-    enableConsole: true,
-    enableFile: false // Deshabilitado para ahorrar espacio en SD
-  },
-
   // Configuración de respuestas por defecto
   responses: {
-    default: '', // Eliminado mensaje hardcoded de "Mensaje recibido"
+    default: '', // sin saludo genérico
     error: '❌ Ha ocurrido un error. Intenta de nuevo más tarde.',
     processing: '⏳ Procesando tu solicitud...'
   },
 
-  // Configuración del dashboard web
+  // Configuración del dashboard
   dashboard: {
     port: process.env.DASHBOARD_PORT || 3000,
     host: process.env.DASHBOARD_HOST || 'localhost',
     enabled: process.env.DASHBOARD_ENABLED !== 'false'
+  },
+
+  // Usuario administrador (solo él puede ver respuestas de comandos del sistema)
+  admin: {
+    // Ejemplo: '34676449433@c.us'
+    number: process.env.ADMIN_NUMBER || '34676449433@c.us'
   },
 
   // Configuración de horarios comerciales
